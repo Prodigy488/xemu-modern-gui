@@ -1598,14 +1598,18 @@ void xemu_load_disc(const char *path, Error **errp)
     xemu_settings_set_string(&g_config.sys.files.dvd_path, "");
 
     // Game library patch overlays are qcow2 images backed by the disc image;
-    // everything else is loaded as a raw disc image as before.
+    // QCOW2 and CHD are detected by their header magic.
     const char *format = "raw";
     FILE *probe = qemu_fopen(path, "rb");
     if (probe) {
-        unsigned char magic[4];
-        if (fread(magic, 1, 4, probe) == 4 && magic[0] == 'Q' &&
-            magic[1] == 'F' && magic[2] == 'I' && magic[3] == 0xfb) {
+        unsigned char magic[8];
+        size_t count = fread(magic, 1, sizeof(magic), probe);
+        if (count >= 4 && magic[0] == 'Q' && magic[1] == 'F' &&
+            magic[2] == 'I' && magic[3] == 0xfb) {
             format = "qcow2";
+        } else if (count == sizeof(magic) &&
+                   memcmp(magic, "MComprHD", sizeof(magic)) == 0) {
+            format = "chd";
         }
         fclose(probe);
     }

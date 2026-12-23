@@ -110,7 +110,7 @@ bool ReadDefaultXbe(const std::string &image_path, std::vector<uint8_t> &xbe,
                     std::string &error);
 
 // Write a qcow2 (version 2) overlay of `virtual_size` bytes backed by the raw
-// image at `backing_path`, containing `writes` (offset, bytes) on top.
+// or CHD image at `backing_path`, containing `writes` (offset, bytes) on top.
 bool WriteQcow2Overlay(
     const std::string &overlay_path, const std::string &backing_path,
     uint64_t virtual_size,

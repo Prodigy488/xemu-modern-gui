@@ -38,6 +38,7 @@ implot
 genconfig
 curl-*
 nlohmann_json
+libchdr
 sdl3
 /dsp56300/*
 !/dsp56300/meson.build

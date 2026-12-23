@@ -8,11 +8,13 @@
 //
 #include "game-library-scan.hh"
 #include "game-patches.hh"
+#include "qemu/chd-reader.h"
 #include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <unordered_set>
 
 namespace {
@@ -32,34 +34,137 @@ uint32_t Le32(const uint8_t *p)
            ((uint32_t)p[3] << 24);
 }
 
-class ImageFile {
-public:
-    explicit ImageFile(const std::string &path)
-        : f(std::filesystem::u8path(path), std::ios::binary)
+} // namespace
+
+struct DiscImageReader::Impl {
+    std::ifstream f;
+    XemuChdIO io = {};
+    XemuChdReader *chd = nullptr;
+    uint64_t file_size = 0;
+    uint64_t size = 0;
+    bool is_chd = false;
+    bool ok = false;
+    std::string error;
+
+    static uint64_t IoSize(void *opaque)
     {
-        if (f) {
-            f.seekg(0, std::ios::end);
-            size = (uint64_t)f.tellg();
-        }
-    }
-    bool Ok() const { return (bool)f; }
-    uint64_t Size() const { return size; }
-    bool Read(uint64_t off, size_t len, std::vector<uint8_t> &buf)
-    {
-        if (off + len > size) {
-            return false;
-        }
-        buf.resize(len);
-        f.clear();
-        f.seekg((std::streamoff)off);
-        f.read((char *)buf.data(), (std::streamsize)len);
-        return (size_t)f.gcount() == len;
+        return static_cast<Impl *>(opaque)->file_size;
     }
 
-private:
-    std::ifstream f;
-    uint64_t size = 0;
+    static int IoPread(void *opaque, uint64_t offset, void *buffer,
+                       size_t length)
+    {
+        Impl *self = static_cast<Impl *>(opaque);
+        if (offset > self->file_size ||
+            length > self->file_size - offset ||
+            offset > (uint64_t)std::numeric_limits<std::streamoff>::max() ||
+            length > (size_t)std::numeric_limits<std::streamsize>::max()) {
+            return -1;
+        }
+        self->f.clear();
+        self->f.seekg((std::streamoff)offset);
+        self->f.read((char *)buffer, (std::streamsize)length);
+        return self->f.gcount() == (std::streamsize)length ? 0 : -1;
+    }
+
+    explicit Impl(const std::string &path)
+        : f(std::filesystem::u8path(path), std::ios::binary)
+    {
+        if (!f) {
+            error = "Cannot open file";
+            return;
+        }
+        f.seekg(0, std::ios::end);
+        std::streamoff end = f.tellg();
+        if (end < 0) {
+            error = "Cannot determine file size";
+            return;
+        }
+        file_size = (uint64_t)end;
+
+        uint8_t magic[8];
+        f.seekg(0);
+        f.read((char *)magic, sizeof(magic));
+        if ((size_t)f.gcount() == sizeof(magic) &&
+            memcmp(magic, "MComprHD", sizeof(magic)) == 0) {
+            char chd_error[256];
+            io.get_size = IoSize;
+            io.pread = IoPread;
+            chd = xemu_chd_reader_open(&io, this, chd_error,
+                                       sizeof(chd_error));
+            if (!chd) {
+                error = chd_error;
+                return;
+            }
+            is_chd = true;
+            size = xemu_chd_reader_size(chd);
+        } else {
+            size = file_size;
+        }
+        ok = true;
+    }
+
+    ~Impl()
+    {
+        xemu_chd_reader_close(chd);
+    }
 };
+
+DiscImageReader::DiscImageReader(const std::string &path)
+    : impl(std::make_unique<Impl>(path))
+{
+}
+
+DiscImageReader::~DiscImageReader() = default;
+
+bool DiscImageReader::Ok() const
+{
+    return impl->ok;
+}
+
+uint64_t DiscImageReader::Size() const
+{
+    return impl->size;
+}
+
+bool DiscImageReader::IsChd() const
+{
+    return impl->is_chd;
+}
+
+const std::string &DiscImageReader::Error() const
+{
+    return impl->error;
+}
+
+bool DiscImageReader::Read(uint64_t off, size_t len, std::vector<uint8_t> &buf)
+{
+    if (!impl->ok || off > impl->size || len > impl->size - off ||
+        len > (size_t)std::numeric_limits<std::streamsize>::max()) {
+        return false;
+    }
+    buf.resize(len);
+    if (len == 0) {
+        return true;
+    }
+
+    if (impl->is_chd) {
+        char error[256];
+        if (xemu_chd_reader_pread(impl->chd, off, buf.data(), len,
+                                  error, sizeof(error)) < 0) {
+            impl->error = error;
+            return false;
+        }
+        return true;
+    }
+
+    impl->f.clear();
+    impl->f.seekg((std::streamoff)off);
+    impl->f.read((char *)buf.data(), (std::streamsize)len);
+    return (size_t)impl->f.gcount() == len;
+}
+
+namespace {
 
 bool NameEquals(const uint8_t *name, size_t len, const char *want)
 {
@@ -368,9 +473,9 @@ bool DecodeXprImage(const uint8_t *data, size_t len, int &w, int &h,
 bool ReadDiscTitleInfo(const std::string &path, DiscTitleInfo &out)
 {
     out = DiscTitleInfo();
-    ImageFile img(path);
+    DiscImageReader img(path);
     if (!img.Ok()) {
-        out.error = "Cannot open file";
+        out.error = img.Error();
         return false;
     }
 
@@ -514,9 +619,9 @@ std::string FormatRegion(uint32_t region)
 bool LocateDefaultXbe(const std::string &image_path, XbeLocation &loc,
                       std::string &error)
 {
-    ImageFile img(image_path);
+    DiscImageReader img(image_path);
     if (!img.Ok()) {
-        error = "Cannot open the disc image";
+        error = img.Error();
         return false;
     }
     std::vector<uint8_t> buf;

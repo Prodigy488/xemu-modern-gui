@@ -3952,6 +3952,18 @@ hw_common_arch = {}
 target_common_arch = {}
 target_common_system_arch = {}
 
+if have_block
+  chd_cmake_options = cmake.subproject_options()
+  chd_cmake_options.add_cmake_defines({
+    'BUILD_SHARED_LIBS': 'OFF',
+    'WITH_SYSTEM_ZLIB': 'ON',
+    'WITH_SYSTEM_ZSTD': 'OFF',
+  })
+  libchdr_subproject = cmake.subproject('libchdr', options: chd_cmake_options,
+                                        required: true)
+  libchdr = libchdr_subproject.dependency('chdr-static')
+endif
+
 # NOTE: the trace/ subdirectory needs the qapi_trace_events variable
 # that is filled in by qapi/.
 subdir('qapi')

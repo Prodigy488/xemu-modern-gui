@@ -1073,7 +1073,7 @@ void ScanWorker(std::vector<LibraryFolder> folders,
             return;
         }
         std::string ext = Lower(de.path().extension().u8string());
-        bool wanted = ext == ".iso" || ext == ".xiso";
+        bool wanted = ext == ".iso" || ext == ".xiso" || ext == ".chd";
         if (!wanted && want360) {
             // .xex, or a Games on Demand header (a long name with no extension)
             wanted = ext == ".xex" ||
@@ -5051,7 +5051,7 @@ void MergeCoverResults()
 void AddGameFile()
 {
     static const SDL_DialogFileFilter filters[] = {
-        { "Disc Image Files (*.iso, *.xiso)", "iso;xiso" },
+        { "Disc Image Files (*.iso, *.xiso, *.chd)", "iso;xiso;chd" },
         { "All Files", "*" },
     };
     ShowOpenFileDialog(filters, 2, g_config.general.games_dir,

@@ -1,0 +1,4 @@
+[wrap-git]
+url = https://github.com/rtissera/libchdr.git
+revision = 93d8c239ff0d4e8d7722985992649fce12d2463b
+depth = 1

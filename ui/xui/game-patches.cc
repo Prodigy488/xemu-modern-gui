@@ -7,6 +7,7 @@
 // (at your option) any later version.
 //
 #include "game-patches.hh"
+#include "game-library-scan.hh"
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -37,7 +38,7 @@ bool ReadFile(const std::string &path, std::vector<uint8_t> &out,
     return (bool)f || len == 0;
 }
 
-bool ReadAt(std::ifstream &f, uint64_t size, uint64_t off, uint8_t *dst,
+bool ReadAt(DiscImageReader &image, uint64_t size, uint64_t off, uint8_t *dst,
             size_t len)
 {
     memset(dst, 0, len);
@@ -45,10 +46,14 @@ bool ReadAt(std::ifstream &f, uint64_t size, uint64_t off, uint8_t *dst,
         return true;
     }
     size_t n = (size_t)std::min<uint64_t>(len, size - off);
-    f.clear();
-    f.seekg((std::streamoff)off);
-    f.read((char *)dst, (std::streamsize)n);
-    return (size_t)f.gcount() == n;
+    std::vector<uint8_t> buf;
+    if (!image.Read(off, n, buf)) {
+        return false;
+    }
+    if (n > 0) {
+        memcpy(dst, buf.data(), n);
+    }
+    return true;
 }
 
 std::string Lower(std::string s)
@@ -834,13 +839,13 @@ bool WriteQcow2Overlay(
     const uint64_t l2_coverage = C * l2_entries;
     const uint64_t QCOW_OFLAG_COPIED = 1ull << 63;
 
-    std::ifstream backing(fs::u8path(backing_path), std::ios::binary);
-    if (!backing) {
-        error = "cannot open the disc image";
+    DiscImageReader backing(backing_path);
+    if (!backing.Ok()) {
+        error = backing.Error();
         return false;
     }
-    backing.seekg(0, std::ios::end);
-    uint64_t backing_size = (uint64_t)backing.tellg();
+    uint64_t backing_size = backing.Size();
+    const char *backing_format = backing.IsChd() ? "chd" : "raw";
 
     // Full contents of every cluster the writes touch: original data from
     // the backing image with the writes applied on top.
@@ -900,7 +905,7 @@ bool WriteQcow2Overlay(
     uint8_t *ext = h + 72;
     PutBe32(ext + 0, 0xE2792ACAu); // backing file format name
     PutBe32(ext + 4, 3);
-    memcpy(ext + 8, "raw", 3);
+    memcpy(ext + 8, backing_format, 3);
     PutBe32(ext + 16, 0); // end of extensions
     PutBe32(ext + 20, 0);
     uint64_t backing_name_off = 72 + 24;
@@ -963,9 +968,10 @@ bool ReadXbeAt(const std::string &image_path, const XbeLocation &loc,
                std::vector<uint8_t> &xbe, std::string &error)
 {
     xbe.assign(loc.xbe_size, 0);
-    std::ifstream f(fs::u8path(image_path), std::ios::binary);
-    if (!f || !ReadAt(f, loc.image_size, loc.xbe_offset, xbe.data(),
-                      xbe.size())) {
+    DiscImageReader image(image_path);
+    if (!image.Ok() ||
+        !ReadAt(image, loc.image_size, loc.xbe_offset, xbe.data(),
+                xbe.size())) {
         error = "cannot read default.xbe from the disc image";
         return false;
     }
